@@ -7,13 +7,16 @@ const WebSocket = require("ws");
 // ============================================================================
 const PORT = Number(process.env.PORT || 3000);
 const DISCORD_BOT_TOKEN = String(process.env.DISCORD_BOT_TOKEN || "").trim();
+
+// İstənilən birini əlavə etmək kifayətdir (Gemini, OpenRouter və ya Groq):
+const GEMINI_API_KEY = String(process.env.GEMINI_API_KEY || "").trim();
+const OPENROUTER_API_KEY = String(process.env.OPENROUTER_API_KEY || "").trim();
 const GROQ_API_KEY = String(process.env.GROQ_API_KEY || "").trim();
-const AI_MODEL = String(process.env.AI_MODEL || "llama-3.3-70b-versatile").trim();
 
 const DISCORD_API_BASE = "https://discord.com/api/v10";
 const DISCORD_GATEWAY_URL = "wss://gateway.discord.gg/?v=10&encoding=json";
 
-// Hər kanal üçün son 10 mesajlıq yaddaş (konteksti saxlamaq üçün)
+// Hər kanal üçün son 10 mesajlıq yaddaş
 const CHANNEL_MEMORY = new Map();
 
 // Botun xarakteri və bacarıqları (System Prompt)
@@ -95,11 +98,11 @@ const discordApi = (endpoint, method = "GET", body = null) => {
 };
 
 // ============================================================================
-// GROQ AI İLƏ CAVAB YARATMAQ
+// AI PROVAYDERLƏRİ (GEMINI / OPENROUTER / GROQ)
 // ============================================================================
-const askSadoAi = async (channelId, userName, userPrompt) => {
-  if (!GROQ_API_KEY) {
-    return "⚠️ `GROQ_API_KEY` təyin edilməyib! Render Environment bölməsinə Groq API açarını əlavə et.";
+const askAiBrain = async (channelId, userName, userPrompt) => {
+  if (!GEMINI_API_KEY && !OPENROUTER_API_KEY && !GROQ_API_KEY) {
+    return "⚠️ AI açarı əlavə edilməyib! Render Environment bölməsinə `GEMINI_API_KEY` (və ya `OPENROUTER_API_KEY`) əlavə et.";
   }
 
   const history = CHANNEL_MEMORY.get(channelId) || [];
@@ -107,26 +110,80 @@ const askSadoAi = async (channelId, userName, userPrompt) => {
   if (history.length > 10) history.splice(0, history.length - 10);
 
   try {
-    const response = await httpsJsonRequest(
-      "https://api.groq.com/openai/v1/chat/completions",
-      "POST",
-      { Authorization: `Bearer ${GROQ_API_KEY}` },
-      {
-        model: AI_MODEL,
-        messages: [{ role: "system", content: SYSTEM_PROMPT }, ...history],
-        temperature: 0.85,
-        max_tokens: 900
-      }
-    );
+    let replyText = "";
 
-    const replyText =
-      response &&
-      response.choices &&
-      response.choices[0] &&
-      response.choices[0].message &&
-      response.choices[0].message.content
-        ? String(response.choices[0].message.content).trim()
-        : "Beynim dondu, təkrar yaz görüm.";
+    if (GEMINI_API_KEY) {
+      // Google AI Studio (Pulsuz)
+      const geminiContents = history.map((m) => ({
+        role: m.role === "assistant" ? "model" : "user",
+        parts: [{ text: m.content }]
+      }));
+
+      const res = await httpsJsonRequest(
+        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(GEMINI_API_KEY)}`,
+        "POST",
+        {},
+        {
+          systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
+          contents: geminiContents,
+          generationConfig: { temperature: 0.85, maxOutputTokens: 900 }
+        }
+      );
+
+      replyText =
+        res &&
+        res.candidates &&
+        res.candidates[0] &&
+        res.candidates[0].content &&
+        res.candidates[0].content.parts &&
+        res.candidates[0].content.parts[0]
+          ? String(res.candidates[0].content.parts[0].text || "").trim()
+          : "";
+    } else if (OPENROUTER_API_KEY) {
+      // OpenRouter (Pulsuz modellər)
+      const res = await httpsJsonRequest(
+        "https://openrouter.ai/api/v1/chat/completions",
+        "POST",
+        {
+          Authorization: `Bearer ${OPENROUTER_API_KEY}`,
+          "HTTP-Referer": "https://discord.com",
+          "X-Title": "AI Discord Bot"
+        },
+        {
+          model: "meta-llama/llama-3.3-70b-instruct:free",
+          messages: [{ role: "system", content: SYSTEM_PROMPT }, ...history],
+          temperature: 0.85,
+          max_tokens: 900
+        }
+      );
+
+      replyText =
+        res && res.choices && res.choices[0] && res.choices[0].message
+          ? String(res.choices[0].message.content || "").trim()
+          : "";
+    } else if (GROQ_API_KEY) {
+      // Groq
+      const res = await httpsJsonRequest(
+        "https://api.groq.com/openai/v1/chat/completions",
+        "POST",
+        { Authorization: `Bearer ${GROQ_API_KEY}` },
+        {
+          model: "llama-3.3-70b-versatile",
+          messages: [{ role: "system", content: SYSTEM_PROMPT }, ...history],
+          temperature: 0.85,
+          max_tokens: 900
+        }
+      );
+
+      replyText =
+        res && res.choices && res.choices[0] && res.choices[0].message
+          ? String(res.choices[0].message.content || "").trim()
+          : "";
+    }
+
+    if (!replyText) {
+      replyText = "Beynim dondu, təkrar yaz görüm.";
+    }
 
     history.push({ role: "assistant", content: replyText });
     CHANNEL_MEMORY.set(channelId, history);
@@ -195,7 +252,6 @@ const connectDiscordGateway = () => {
       BOT_STATE.seq = payload.s;
     }
 
-    // Salamlama (Hello) -> Heartbeat və Identify
     if (payload.op === 10) {
       const interval = Number(payload.d && payload.d.heartbeat_interval) || 41250;
       if (BOT_STATE.heartbeatTimer) clearInterval(BOT_STATE.heartbeatTimer);
@@ -205,14 +261,13 @@ const connectDiscordGateway = () => {
         }
       }, interval);
 
-      // Intents: GUILDS (1) + GUILD_MESSAGES (512) + DIRECT_MESSAGES (4096) + MESSAGE_CONTENT (32768)
       ws.send(
         JSON.stringify({
           op: 2,
           d: {
             token: DISCORD_BOT_TOKEN,
             intents: 1 | 512 | 4096 | 32768,
-            properties: { os: "linux", browser: "sado-ai", device: "sado-ai" }
+            properties: { os: "linux", browser: "ai-bot", device: "ai-bot" }
           }
         })
       );
@@ -223,7 +278,6 @@ const connectDiscordGateway = () => {
       const eventType = payload.t;
       const data = payload.d || {};
 
-      // Bot hazır olanda
       if (eventType === "READY") {
         BOT_STATE.userId = data.user && data.user.id ? String(data.user.id) : "";
         console.log(`AI aktivdir! Bot ID: ${BOT_STATE.userId}`);
@@ -231,7 +285,6 @@ const connectDiscordGateway = () => {
         return;
       }
 
-      // Adi mesajlarda @mention və ya Reply tutmaq
       if (eventType === "MESSAGE_CREATE") {
         if (!data.author || data.author.bot) return;
 
@@ -251,7 +304,6 @@ const connectDiscordGateway = () => {
 
         if (!isMentioned && !isReplyToBot) return;
 
-        // Bot etiketini mətndən təmizlə
         const cleanedPrompt = content
           .replace(new RegExp(`<@!?${BOT_STATE.userId}>`, "g"), "")
           .trim();
@@ -259,10 +311,9 @@ const connectDiscordGateway = () => {
         const userPrompt = cleanedPrompt || "Salam, nə var nə yox?";
         const authorName = data.author.global_name || data.author.username || "İstifadəçi";
 
-        // "Yazır..." indikatorunu işə sal
         discordApi(`/channels/${data.channel_id}/typing`, "POST").catch(() => {});
 
-        const aiAnswer = await askSadoAi(data.channel_id, authorName, userPrompt);
+        const aiAnswer = await askAiBrain(data.channel_id, authorName, userPrompt);
 
         await discordApi(`/channels/${data.channel_id}/messages`, "POST", {
           content: aiAnswer,
@@ -271,7 +322,6 @@ const connectDiscordGateway = () => {
         return;
       }
 
-      // Slash əmrləri (/ai və /sifirla)
       if (eventType === "INTERACTION_CREATE" && Number(data.type) === 2) {
         const cmdName = data.data && data.data.name;
         const channelId = String(data.channel_id || "");
@@ -293,12 +343,11 @@ const connectDiscordGateway = () => {
             : null;
           const question = opt ? String(opt.value || "").trim() : "";
 
-          // Əvvəl "Düşünürəm..." cavabı ver (3 saniyə vaxt limitini keçməmək üçün)
           await discordApi(`/interactions/${data.id}/${data.token}/callback`, "POST", {
             type: 5
           });
 
-          const aiAnswer = await askSadoAi(channelId, userName, question);
+          const aiAnswer = await askAiBrain(channelId, userName, question);
 
           await discordApi(
             `/webhooks/${BOT_STATE.userId}/${data.token}/messages/@original`,
