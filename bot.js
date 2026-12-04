@@ -22,7 +22,7 @@ Sən AI-san — çox sürətli, ağıllı, bütün dilləri (Azərbaycan, Türk,
 4. Cavabları qısa və konkret saxla (max 1500 simvol).
 `.trim();
 
-const httpsJsonRequest = (urlStr, method = "GET", headers = {}, bodyObj = null) => {
+const httpsJsonRequest = (urlStr, method = "GET", headers = {}, bodyObj = null, timeoutMs = 25000) => {
   return new Promise((resolve, reject) => {
     const parsed = new URL(urlStr);
     const payload = bodyObj ? JSON.stringify(bodyObj) : null;
@@ -70,7 +70,7 @@ const httpsJsonRequest = (urlStr, method = "GET", headers = {}, bodyObj = null) 
     );
 
     req.on("error", reject);
-    req.setTimeout(12000, () => req.destroy(new Error("Sorğu vaxtı bitdi.")));
+    req.setTimeout(timeoutMs, () => req.destroy(new Error("Sorğu vaxtı bitdi.")));
     if (payload) req.write(payload);
     req.end();
   });
@@ -81,7 +81,8 @@ const discordApi = (endpoint, method = "GET", body = null) => {
     `${DISCORD_API_BASE}${endpoint}`,
     method,
     { Authorization: `Bot ${DISCORD_BOT_TOKEN}` },
-    body
+    body,
+    15000
   );
 };
 
@@ -103,7 +104,7 @@ const askAiBrain = async (channelId, userName, userPrompt) => {
         parts: [{ text: m.content }]
       }));
 
-      const candidateModels = ["gemini-3.5-flash-lite", "gemini-3.5-flash"];
+      const candidateModels = ["gemini-3.5-flash-lite", "gemini-3.8-flash"];
       let res = null;
       let lastGeminiErr = null;
 
@@ -118,10 +119,10 @@ const askAiBrain = async (channelId, userName, userPrompt) => {
               contents: geminiContents,
               generationConfig: {
                 temperature: 0.85,
-                maxOutputTokens: 500,
-                thinkingConfig: { thinkingBudget: 0 }
+                maxOutputTokens: 500
               }
-            }
+            },
+            25000
           );
           if (res) break;
         } catch (err) {
