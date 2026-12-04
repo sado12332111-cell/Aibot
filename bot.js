@@ -111,34 +111,34 @@ const askAiBrain = async (channelId, userName, userPrompt) => {
 
   try {
     let replyText = "";
-
-    if (GEMINI_API_KEY) {
-      // Google AI Studio (Pulsuz) - aktual model
-      const geminiContents = history.map((m) => ({
-        role: m.role === "assistant" ? "model" : "user",
-        parts: [{ text: m.content }]
-      }));
-
-      const candidateModels = ["gemini-3.5-flash-lite", "gemini-3.8-flash"];
+      const candidateModels = [
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash",
+        "gemini-3.8-flash"
+      ];
       let res = null;
       let lastGeminiErr = null;
 
       for (const modelName of candidateModels) {
-        try {
-          res = await httpsJsonRequest(
-            `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(GEMINI_API_KEY)}`,
-            "POST",
-            {},
-            {
-              systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
-              contents: geminiContents,
-              generationConfig: { temperature: 0.85, maxOutputTokens: 900 }
-            }
-          );
-          if (res) break;
-        } catch (err) {
-          lastGeminiErr = err;
+        for (let attempt = 1; attempt <= 2; attempt++) {
+          try {
+            res = await httpsJsonRequest(
+              `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(GEMINI_API_KEY)}`,
+              "POST",
+              {},
+              {
+                systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
+                contents: geminiContents,
+                generationConfig: { temperature: 0.85, maxOutputTokens: 900 }
+              }
+            );
+            if (res) break;
+          } catch (err) {
+            lastGeminiErr = err;
+            await new Promise((r) => setTimeout(r, 800));
+          }
         }
+        if (res) break;
       }
 
       if (!res && lastGeminiErr) throw lastGeminiErr;
@@ -315,10 +315,13 @@ const connectDiscordGateway = () => {
           data.referenced_message.author &&
           String(data.referenced_message.author.id) === BOT_STATE.userId;
 
-        if (!isMentioned && !isReplyToBot) return;
+        const hasAiTriggerWord = /(?:^|\s)ai(?:$|\s|[,.!?])/i.test(content);
+
+        if (!isMentioned && !isReplyToBot && !hasAiTriggerWord) return;
 
         const cleanedPrompt = content
           .replace(new RegExp(`<@!?${BOT_STATE.userId}>`, "g"), "")
+          .replace(/(?:^|\s)ai(?:$|\s|[,.!?])/gi, " ")
           .trim();
 
         const userPrompt = cleanedPrompt || "Salam, nə var nə yox?";
