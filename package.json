@@ -1,0 +1,12 @@
+{
+"name": "ai-discord-bot",
+"version": "1.0.0",
+"description": "Multilingual, math-capable, edgy conversational Discord AI bot",
+"main": "bot.js",
+"scripts": {
+"start": "node bot.js"
+},
+"dependencies": {
+"ws": "^8.18.0"
+}
+}
