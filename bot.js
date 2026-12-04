@@ -113,22 +113,35 @@ const askAiBrain = async (channelId, userName, userPrompt) => {
     let replyText = "";
 
     if (GEMINI_API_KEY) {
-      // Google AI Studio (Pulsuz)
+      // Google AI Studio (Pulsuz) - aktual modellər
       const geminiContents = history.map((m) => ({
         role: m.role === "assistant" ? "model" : "user",
         parts: [{ text: m.content }]
       }));
 
-      const res = await httpsJsonRequest(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(GEMINI_API_KEY)}`,
-        "POST",
-        {},
-        {
-          systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
-          contents: geminiContents,
-          generationConfig: { temperature: 0.85, maxOutputTokens: 900 }
+      const candidateModels = ["gemini-3.8-flash", "gemini-2.5-flash"];
+      let res = null;
+      let lastGeminiErr = null;
+
+      for (const modelName of candidateModels) {
+        try {
+          res = await httpsJsonRequest(
+            `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(GEMINI_API_KEY)}`,
+            "POST",
+            {},
+            {
+              systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
+              contents: geminiContents,
+              generationConfig: { temperature: 0.85, maxOutputTokens: 900 }
+            }
+          );
+          if (res) break;
+        } catch (err) {
+          lastGeminiErr = err;
         }
-      );
+      }
+
+      if (!res && lastGeminiErr) throw lastGeminiErr;
 
       replyText =
         res &&
@@ -370,8 +383,6 @@ const connectDiscordGateway = () => {
   });
 };
 
-// ============================================================================
-// RENDER ÜÇÜN HEALTH-CHECK WEB SERVER
 // ============================================================================
 // RENDER ÜÇÜN HEALTH-CHECK VƏ KEEP-ALIVE WEB SERVER
 // ============================================================================
