@@ -342,6 +342,7 @@ const connectDiscordGateway = () => {
             ? data.data.options.find((o) => o.name === "sual")
             : null;
           const question = opt ? String(opt.value || "").trim() : "";
+          const appId = String(data.application_id || BOT_STATE.userId || "");
 
           await discordApi(`/interactions/${data.id}/${data.token}/callback`, "POST", {
             type: 5
@@ -350,7 +351,7 @@ const connectDiscordGateway = () => {
           const aiAnswer = await askAiBrain(channelId, userName, question);
 
           await discordApi(
-            `/webhooks/${BOT_STATE.userId}/${data.token}/messages/@original`,
+            `/webhooks/${appId}/${data.token}/messages/@original`,
             "PATCH",
             { content: aiAnswer }
           );
@@ -372,6 +373,8 @@ const connectDiscordGateway = () => {
 // ============================================================================
 // RENDER ÜÇÜN HEALTH-CHECK WEB SERVER
 // ============================================================================
+// RENDER ÜÇÜN HEALTH-CHECK VƏ KEEP-ALIVE WEB SERVER
+// ============================================================================
 const server = http.createServer((req, res) => {
   res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
   res.end(JSON.stringify({ ok: true, bot: "AI", status: "running" }));
@@ -380,4 +383,10 @@ const server = http.createServer((req, res) => {
 server.listen(PORT, "0.0.0.0", () => {
   console.log(`Server ${PORT} portunda işləyir.`);
   connectDiscordGateway();
+
+  // Render pulsuz planda yuxuya getməsin deyə hər 4 dəqiqədən bir özünə ping atır
+  const selfUrl = String(process.env.RENDER_EXTERNAL_URL || "https://aibot-5ur8.onrender.com").replace(/\/$/, "");
+  setInterval(() => {
+    https.get(selfUrl, (r) => r.resume()).on("error", () => {});
+  }, 4 * 60 * 1000);
 });
