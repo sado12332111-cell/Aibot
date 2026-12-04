@@ -2,13 +2,8 @@ const http = require("http");
 const https = require("https");
 const WebSocket = require("ws");
 
-// ============================================================================
-// KONFİQURASİYA (Render Environment Variables bölməsinə əlavə ediləcək)
-// ============================================================================
 const PORT = Number(process.env.PORT || 3000);
 const DISCORD_BOT_TOKEN = String(process.env.DISCORD_BOT_TOKEN || "").trim();
-
-// İstənilən birini əlavə etmək kifayətdir (Gemini, OpenRouter və ya Groq):
 const GEMINI_API_KEY = String(process.env.GEMINI_API_KEY || "").trim();
 const OPENROUTER_API_KEY = String(process.env.OPENROUTER_API_KEY || "").trim();
 const GROQ_API_KEY = String(process.env.GROQ_API_KEY || "").trim();
@@ -16,24 +11,17 @@ const GROQ_API_KEY = String(process.env.GROQ_API_KEY || "").trim();
 const DISCORD_API_BASE = "https://discord.com/api/v10";
 const DISCORD_GATEWAY_URL = "wss://gateway.discord.gg/?v=10&encoding=json";
 
-// Hər kanal üçün son 10 mesajlıq yaddaş
+// Hər kanal üçün son 6 mesajlıq sürətli yaddaş
 const CHANNEL_MEMORY = new Map();
 
-// Botun xarakteri və bacarıqları (System Prompt)
 const SYSTEM_PROMPT = `
-Sən AI-san — çox ağıllı, sürətli, bütün dilləri (Azərbaycan, Türk, Rus, İngilis və s.) mükəmməl bilən, riyaziyyat, məntiq, proqramlaşdırma və gündəlik söhbətlərdə usta olan Discord süni intellekt botusan.
-
-Üslub və Xarakter qaydaları:
-1. İstifadəçi hansı dildə yazırsa, həmin dildə cavab ver (əsasən Azərbaycan və Türk dillərində təbii, canlı danış).
-2. Riyaziyyat, tənliklər, məntiq sualları və kodlaşdırma tapşırıqlarını addım-addım və dəqiq həll et.
-3. Əgər istifadəçi səninlə normal, hörmətlə danışırsa — sən də səmimi, zarafatcıl və dostyana cavab ver.
-4. Əgər istifadəçi sənə sataşırsa, zarafatla söyüşlü/jarqonlu və ya sərt danışırsa — sən də geri qalma, küçə jarqonu, sərt yumor və hazırcavab "roast" üslubu ilə cavab qaytar (amma ağır nifrət nitqi, irqçilik və real həyatda zərər vermə təhdidləri etmə).
-5. Cavabları Discord mesaj limitinə uyğun (qısa, konkret, oxunaqlı, 1800 simvoldan az) saxla.
+Sən AI-san — çox sürətli, ağıllı, bütün dilləri (Azərbaycan, Türk, Rus, İngilis və s.) bilən, riyaziyyat, kodlaşdırma və söhbətdə usta olan Discord süni intellekt botusan.
+1. İstifadəçi hansı dildə yazırsa, həmin dildə qısa, təbii və canlı cavab ver.
+2. Riyaziyyat və kod suallarını dəqiq həll et.
+3. Normal danışana səmimi və zarafatcıl cavab ver. Sataşana və ya jarqon/söyüşlə danışana geri qalma, sərt küçə jarqonu və hazırcavab yumorla cavab qaytar (ağır nifrət nitqi və real təhdid olmadan).
+4. Cavabları qısa və konkret saxla (max 1500 simvol).
 `.trim();
 
-// ============================================================================
-// KÖMƏKÇİ HTTP SORĞU FUNKSİYALARI
-// ============================================================================
 const httpsJsonRequest = (urlStr, method = "GET", headers = {}, bodyObj = null) => {
   return new Promise((resolve, reject) => {
     const parsed = new URL(urlStr);
@@ -82,7 +70,7 @@ const httpsJsonRequest = (urlStr, method = "GET", headers = {}, bodyObj = null) 
     );
 
     req.on("error", reject);
-    req.setTimeout(25000, () => req.destroy(new Error("Sorğu vaxtı bitdi (timeout).")));
+    req.setTimeout(12000, () => req.destroy(new Error("Sorğu vaxtı bitdi.")));
     if (payload) req.write(payload);
     req.end();
   });
@@ -97,48 +85,48 @@ const discordApi = (endpoint, method = "GET", body = null) => {
   );
 };
 
-// ============================================================================
-// AI PROVAYDERLƏRİ (GEMINI / OPENROUTER / GROQ)
-// ============================================================================
 const askAiBrain = async (channelId, userName, userPrompt) => {
   if (!GEMINI_API_KEY && !OPENROUTER_API_KEY && !GROQ_API_KEY) {
-    return "⚠️ AI açarı əlavə edilməyib! Render Environment bölməsinə `GEMINI_API_KEY` (və ya `OPENROUTER_API_KEY`) əlavə et.";
+    return "⚠️ AI açarı əlavə edilməyib! Render Environment bölməsinə `GEMINI_API_KEY` əlavə et.";
   }
 
   const history = CHANNEL_MEMORY.get(channelId) || [];
   history.push({ role: "user", content: `${userName}: ${userPrompt}` });
-  if (history.length > 10) history.splice(0, history.length - 10);
+  if (history.length > 6) history.splice(0, history.length - 6);
 
   try {
     let replyText = "";
-      const candidateModels = [
-        "gemini-3.5-flash-lite",
-        "gemini-3.5-flash",
-        "gemini-3.8-flash"
-      ];
+
+    if (GEMINI_API_KEY) {
+      const geminiContents = history.map((m) => ({
+        role: m.role === "assistant" ? "model" : "user",
+        parts: [{ text: m.content }]
+      }));
+
+      const candidateModels = ["gemini-3.5-flash-lite", "gemini-3.5-flash"];
       let res = null;
       let lastGeminiErr = null;
 
       for (const modelName of candidateModels) {
-        for (let attempt = 1; attempt <= 2; attempt++) {
-          try {
-            res = await httpsJsonRequest(
-              `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(GEMINI_API_KEY)}`,
-              "POST",
-              {},
-              {
-                systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
-                contents: geminiContents,
-                generationConfig: { temperature: 0.85, maxOutputTokens: 900 }
+        try {
+          res = await httpsJsonRequest(
+            `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(GEMINI_API_KEY)}`,
+            "POST",
+            {},
+            {
+              systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
+              contents: geminiContents,
+              generationConfig: {
+                temperature: 0.85,
+                maxOutputTokens: 500,
+                thinkingConfig: { thinkingBudget: 0 }
               }
-            );
-            if (res) break;
-          } catch (err) {
-            lastGeminiErr = err;
-            await new Promise((r) => setTimeout(r, 800));
-          }
+            }
+          );
+          if (res) break;
+        } catch (err) {
+          lastGeminiErr = err;
         }
-        if (res) break;
       }
 
       if (!res && lastGeminiErr) throw lastGeminiErr;
@@ -153,7 +141,6 @@ const askAiBrain = async (channelId, userName, userPrompt) => {
           ? String(res.candidates[0].content.parts[0].text || "").trim()
           : "";
     } else if (OPENROUTER_API_KEY) {
-      // OpenRouter (Pulsuz modellər)
       const res = await httpsJsonRequest(
         "https://openrouter.ai/api/v1/chat/completions",
         "POST",
@@ -166,16 +153,14 @@ const askAiBrain = async (channelId, userName, userPrompt) => {
           model: "meta-llama/llama-3.3-70b-instruct:free",
           messages: [{ role: "system", content: SYSTEM_PROMPT }, ...history],
           temperature: 0.85,
-          max_tokens: 900
+          max_tokens: 500
         }
       );
-
       replyText =
         res && res.choices && res.choices[0] && res.choices[0].message
           ? String(res.choices[0].message.content || "").trim()
           : "";
     } else if (GROQ_API_KEY) {
-      // Groq
       const res = await httpsJsonRequest(
         "https://api.groq.com/openai/v1/chat/completions",
         "POST",
@@ -184,10 +169,9 @@ const askAiBrain = async (channelId, userName, userPrompt) => {
           model: "llama-3.3-70b-versatile",
           messages: [{ role: "system", content: SYSTEM_PROMPT }, ...history],
           temperature: 0.85,
-          max_tokens: 900
+          max_tokens: 500
         }
       );
-
       replyText =
         res && res.choices && res.choices[0] && res.choices[0].message
           ? String(res.choices[0].message.content || "").trim()
@@ -207,9 +191,6 @@ const askAiBrain = async (channelId, userName, userPrompt) => {
   }
 };
 
-// ============================================================================
-// DISCORD GATEWAY VƏ SLASH ƏMRLƏRİ
-// ============================================================================
 const BOT_STATE = {
   userId: "",
   seq: null,
@@ -222,7 +203,7 @@ const registerSlashCommands = async (appId) => {
     await discordApi(`/applications/${appId}/commands`, "PUT", [
       {
         name: "ai",
-        description: "AI-ya istənilən sualı ver (riyaziyyat, kod, söhbət və s.)",
+        description: "AI-ya istənilən sualı ver",
         type: 1,
         options: [
           {
@@ -235,11 +216,10 @@ const registerSlashCommands = async (appId) => {
       },
       {
         name: "sifirla",
-        description: "Bu kanalda AI-nın söhbət yaddaşını təmizlə",
+        description: "Bu kanalda AI-nın yaddaşını təmizlə",
         type: 1
       }
     ]);
-    console.log("Slash əmrləri (/ai, /sifirla) qeydiyyatdan keçdi.");
   } catch (err) {
     console.error("Slash əmr xətası:", err.message);
   }
@@ -294,7 +274,7 @@ const connectDiscordGateway = () => {
       if (eventType === "READY") {
         BOT_STATE.userId = data.user && data.user.id ? String(data.user.id) : "";
         console.log(`AI aktivdir! Bot ID: ${BOT_STATE.userId}`);
-        await registerSlashCommands(BOT_STATE.userId);
+        registerSlashCommands(BOT_STATE.userId);
         return;
       }
 
@@ -348,7 +328,7 @@ const connectDiscordGateway = () => {
           CHANNEL_MEMORY.delete(channelId);
           await discordApi(`/interactions/${data.id}/${data.token}/callback`, "POST", {
             type: 4,
-            data: { content: "🧹 Bu kanalın yaddaşı təmizləndi, sıfırdan başlayaq!" }
+            data: { content: "🧹 Yaddaş təmizləndi!" }
           });
           return;
         }
@@ -386,9 +366,6 @@ const connectDiscordGateway = () => {
   });
 };
 
-// ============================================================================
-// RENDER ÜÇÜN HEALTH-CHECK VƏ KEEP-ALIVE WEB SERVER
-// ============================================================================
 const server = http.createServer((req, res) => {
   res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
   res.end(JSON.stringify({ ok: true, bot: "AI", status: "running" }));
@@ -398,7 +375,6 @@ server.listen(PORT, "0.0.0.0", () => {
   console.log(`Server ${PORT} portunda işləyir.`);
   connectDiscordGateway();
 
-  // Render pulsuz planda yuxuya getməsin deyə hər 4 dəqiqədən bir özünə ping atır
   const selfUrl = String(process.env.RENDER_EXTERNAL_URL || "https://aibot-5ur8.onrender.com").replace(/\/$/, "");
   setInterval(() => {
     https.get(selfUrl, (r) => r.resume()).on("error", () => {});
