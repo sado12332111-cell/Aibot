@@ -113,13 +113,13 @@ const askAiBrain = async (channelId, userName, userPrompt) => {
     let replyText = "";
 
     if (GEMINI_API_KEY) {
-      // Google AI Studio (Pulsuz) - aktual modellər
+      // Google AI Studio (Pulsuz) - aktual model
       const geminiContents = history.map((m) => ({
         role: m.role === "assistant" ? "model" : "user",
         parts: [{ text: m.content }]
       }));
 
-      const candidateModels = ["gemini-3.8-flash", "gemini-2.5-flash"];
+      const candidateModels = ["gemini-3.5-flash-lite", "gemini-3.8-flash"];
       let res = null;
       let lastGeminiErr = null;
 
