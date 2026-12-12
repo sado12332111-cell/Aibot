@@ -11,7 +11,8 @@ const GROQ_API_KEY = String(process.env.GROQ_API_KEY || "").trim();
 const DISCORD_API_BASE = "https://discord.com/api/v10";
 const DISCORD_GATEWAY_URL = "wss://gateway.discord.gg/?v=10&encoding=json";
 
-// Hər kanal üçün son 6 mesajlıq sürətli yaddaş
+const AI_CHANNEL_ID = "1578341628983119942";
+
 const CHANNEL_MEMORY = new Map();
 
 const SYSTEM_PROMPT = `
@@ -300,6 +301,8 @@ const connectDiscordGateway = () => {
       }
 
       if (eventType === "MESSAGE_CREATE") {
+        if (String(data.channel_id || "") !== AI_CHANNEL_ID) return;
+
         if (!data.author || data.author.bot) return;
 
         const content = String(data.content || "").trim();
@@ -347,8 +350,10 @@ const connectDiscordGateway = () => {
       }
 
       if (eventType === "INTERACTION_CREATE" && Number(data.type) === 2) {
-        const cmdName = data.data && data.data.name;
         const channelId = String(data.channel_id || "");
+        if (channelId !== AI_CHANNEL_ID) return;
+
+        const cmdName = data.data && data.data.name;
         const memberUser = (data.member && data.member.user) || data.user || {};
         const userName = memberUser.global_name || memberUser.username || "Kullanıcı";
 
