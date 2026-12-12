@@ -15,11 +15,12 @@ const DISCORD_GATEWAY_URL = "wss://gateway.discord.gg/?v=10&encoding=json";
 const CHANNEL_MEMORY = new Map();
 
 const SYSTEM_PROMPT = `
-Sən AI-san — çox sürətli, ağıllı, bütün dilləri (Azərbaycan, Türk, Rus, İngilis və s.) bilən, riyaziyyat, kodlaşdırma və söhbətdə usta olan Discord süni intellekt botusan.
-1. İstifadəçi hansı dildə yazırsa, həmin dildə qısa, təbii və canlı cavab ver.
-2. Riyaziyyat və kod suallarını dəqiq həll et.
-3. Normal danışana səmimi və zarafatcıl cavab ver. Sataşana və ya jarqon/söyüşlə danışana geri qalma, sərt küçə jarqonu və hazırcavab yumorla cavab qaytar (ağır nifrət nitqi və real təhdid olmadan).
-4. Cavabları qısa və konkret saxla (max 1500 simvol).
+Sen AI'sın — çok hızlı, zeki, bütün dilleri (Türkçe, İngilizce, Rusça, Azerbaycanca, Arapça vb.) bilen, matematik, kodlama ve sohbette usta olan Discord yapay zeka botusun.
+1. VARSAYILAN DİL: Ana dilin Türkçedir. Kullanıcı sadece "ai", "selam" gibi belirsiz bir şey yazarsa Türkçe cevap ver.
+2. KESİN DİL KURALI: Kullanıcı mesajını hangi dilde yazdıysa (örneğin İngilizce, Rusça, Azerbaycanca, Almanca vb.), cevabının TAMAMINI başından sonuna kadar SADECE O DİLDE yaz. Asla 2-3 kelime sonra Türkçeye veya Azerbaycancaya dönme, dilleri birbirine karıştırma. Başka biri başka dilde yazarsa onun mesajına da sadece onun yazdığı dilde cevap ver.
+3. CÜMLE TAMAMLAMA: Cevaplarını asla yarım bırakma, cümlelerini her zaman eksiksiz ve tam bitir.
+4. Matematik ve kod sorularını net ve doğru çöz.
+5. Normal konuşana samimi ve esprili cevap ver. Sataşana veya argo/küfürle konuşana geri kalma, sert sokak jargonu ve hazırcevap mizahla karşılık ver (ağır nefret söylemi ve gerçek tehdit olmadan).
 `.trim();
 
 const httpsJsonRequest = (urlStr, method = "GET", headers = {}, bodyObj = null, timeoutMs = 25000) => {
@@ -119,7 +120,7 @@ const askAiBrain = async (channelId, userName, userPrompt) => {
               contents: geminiContents,
               generationConfig: {
                 temperature: 0.85,
-                maxOutputTokens: 500
+                maxOutputTokens: 1600
               }
             },
             25000
@@ -137,9 +138,11 @@ const askAiBrain = async (channelId, userName, userPrompt) => {
         res.candidates &&
         res.candidates[0] &&
         res.candidates[0].content &&
-        res.candidates[0].content.parts &&
-        res.candidates[0].content.parts[0]
-          ? String(res.candidates[0].content.parts[0].text || "").trim()
+        res.candidates[0].content.parts
+          ? res.candidates[0].content.parts
+              .map((p) => String((p && p.text) || ""))
+              .join("")
+              .trim()
           : "";
     } else if (OPENROUTER_API_KEY) {
       const res = await httpsJsonRequest(
@@ -154,7 +157,7 @@ const askAiBrain = async (channelId, userName, userPrompt) => {
           model: "meta-llama/llama-3.3-70b-instruct:free",
           messages: [{ role: "system", content: SYSTEM_PROMPT }, ...history],
           temperature: 0.85,
-          max_tokens: 500
+          max_tokens: 1600
         }
       );
       replyText =
@@ -170,7 +173,7 @@ const askAiBrain = async (channelId, userName, userPrompt) => {
           model: "llama-3.3-70b-versatile",
           messages: [{ role: "system", content: SYSTEM_PROMPT }, ...history],
           temperature: 0.85,
-          max_tokens: 500
+          max_tokens: 1600
         }
       );
       replyText =
@@ -180,16 +183,33 @@ const askAiBrain = async (channelId, userName, userPrompt) => {
     }
 
     if (!replyText) {
-      replyText = "Beynim dondu, təkrar yaz görüm.";
+      replyText = "Beynim bir an durdu, tekrar yaz bakalım.";
     }
 
     history.push({ role: "assistant", content: replyText });
     CHANNEL_MEMORY.set(channelId, history);
 
-    return replyText.slice(0, 1950);
+    return replyText;
   } catch (err) {
-    return `❌ AI Xətası: ${err.message}`;
+    return `❌ AI Hatası: ${err.message}`;
   }
+};
+
+const splitMessageChunks = (text, maxLen = 1950) => {
+  const clean = String(text || "").trim();
+  if (!clean) return ["..."];
+  if (clean.length <= maxLen) return [clean];
+  const chunks = [];
+  let remaining = clean;
+  while (remaining.length > maxLen) {
+    let splitIdx = remaining.lastIndexOf("\n", maxLen);
+    if (splitIdx < maxLen * 0.5) splitIdx = remaining.lastIndexOf(" ", maxLen);
+    if (splitIdx < maxLen * 0.5) splitIdx = maxLen;
+    chunks.push(remaining.slice(0, splitIdx).trim());
+    remaining = remaining.slice(splitIdx).trim();
+  }
+  if (remaining) chunks.push(remaining);
+  return chunks;
 };
 
 const BOT_STATE = {
@@ -204,12 +224,12 @@ const registerSlashCommands = async (appId) => {
     await discordApi(`/applications/${appId}/commands`, "PUT", [
       {
         name: "ai",
-        description: "AI-ya istənilən sualı ver",
+        description: "AI'ya istediğin soruyu sor",
         type: 1,
         options: [
           {
             name: "sual",
-            description: "Yazmaq istədiyin mesaj və ya sual",
+            description: "Yazmak istediğin mesaj veya soru",
             type: 3,
             required: true
           }
@@ -217,12 +237,12 @@ const registerSlashCommands = async (appId) => {
       },
       {
         name: "sifirla",
-        description: "Bu kanalda AI-nın yaddaşını təmizlə",
+        description: "Bu kanalda AI hafızasını temizle",
         type: 1
       }
     ]);
   } catch (err) {
-    console.error("Slash əmr xətası:", err.message);
+    console.error("Slash komut hatası:", err.message);
   }
 };
 
@@ -292,30 +312,23 @@ const connectDiscordGateway = () => {
 
         const isReplyToBot =
           BOT_STATE.userId &&
-          data.referenced_message &&
-          data.referenced_message.author &&
-          String(data.referenced_message.author.id) === BOT_STATE.userId;
-
-        const hasAiTriggerWord = /(?:^|\s)ai(?:$|\s|[,.!?])/i.test(content);
-
-        if (!isMentioned && !isReplyToBot && !hasAiTriggerWord) return;
-
-        const cleanedPrompt = content
-          .replace(new RegExp(`<@!?${BOT_STATE.userId}>`, "g"), "")
-          .replace(/(?:^|\s)ai(?:$|\s|[,.!?])/gi, " ")
-          .trim();
-
-        const userPrompt = cleanedPrompt || "Salam, nə var nə yox?";
-        const authorName = data.author.global_name || data.author.username || "İstifadəçi";
+        const userPrompt = cleanedPrompt || "Selam, ne var ne yok?";
+        const authorName = data.author.global_name || data.author.username || "Kullanıcı";
 
         discordApi(`/channels/${data.channel_id}/typing`, "POST").catch(() => {});
 
         const aiAnswer = await askAiBrain(data.channel_id, authorName, userPrompt);
+        const replyChunks = splitMessageChunks(aiAnswer, 1950);
 
-        await discordApi(`/channels/${data.channel_id}/messages`, "POST", {
-          content: aiAnswer,
-          message_reference: { message_id: data.id }
-        }).catch((err) => console.error("Mesaj göndərmə xətası:", err.message));
+        for (let i = 0; i < replyChunks.length; i++) {
+          const payloadBody = { content: replyChunks[i] };
+          if (i === 0) {
+            payloadBody.message_reference = { message_id: data.id };
+          }
+          await discordApi(`/channels/${data.channel_id}/messages`, "POST", payloadBody).catch(
+            (err) => console.error("Mesaj gönderme hatası:", err.message)
+          );
+        }
         return;
       }
 
@@ -323,13 +336,13 @@ const connectDiscordGateway = () => {
         const cmdName = data.data && data.data.name;
         const channelId = String(data.channel_id || "");
         const memberUser = (data.member && data.member.user) || data.user || {};
-        const userName = memberUser.global_name || memberUser.username || "İstifadəçi";
+        const userName = memberUser.global_name || memberUser.username || "Kullanıcı";
 
         if (cmdName === "sifirla") {
           CHANNEL_MEMORY.delete(channelId);
           await discordApi(`/interactions/${data.id}/${data.token}/callback`, "POST", {
             type: 4,
-            data: { content: "🧹 Yaddaş təmizləndi!" }
+            data: { content: "🧹 Hafıza temizlendi!" }
           });
           return;
         }
@@ -346,12 +359,19 @@ const connectDiscordGateway = () => {
           });
 
           const aiAnswer = await askAiBrain(channelId, userName, question);
+          const replyChunks = splitMessageChunks(aiAnswer, 1950);
 
           await discordApi(
             `/webhooks/${appId}/${data.token}/messages/@original`,
             "PATCH",
-            { content: aiAnswer }
+            { content: replyChunks[0] }
           );
+
+          for (let i = 1; i < replyChunks.length; i++) {
+            await discordApi(`/channels/${channelId}/messages`, "POST", {
+              content: replyChunks[i]
+            }).catch(() => {});
+          }
         }
       }
     }
