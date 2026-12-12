@@ -312,6 +312,20 @@ const connectDiscordGateway = () => {
 
         const isReplyToBot =
           BOT_STATE.userId &&
+          data.referenced_message &&
+          data.referenced_message.author &&
+          String(data.referenced_message.author.id) === BOT_STATE.userId;
+
+        const startsWithAiPrefix = /^ai(\s|$|,|:|!|\?)/i.test(content);
+
+        if (!isMentioned && !isReplyToBot && !startsWithAiPrefix) return;
+
+        let cleanedPrompt = content;
+        if (BOT_STATE.userId) {
+          cleanedPrompt = cleanedPrompt.replace(new RegExp(`<@!?${BOT_STATE.userId}>`, "g"), "").trim();
+        }
+        cleanedPrompt = cleanedPrompt.replace(/^ai(\s|$|,|:|!|\?)+/i, "").trim();
+
         const userPrompt = cleanedPrompt || "Selam, ne var ne yok?";
         const authorName = data.author.global_name || data.author.username || "Kullanıcı";
 
